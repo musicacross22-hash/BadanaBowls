@@ -64,6 +64,9 @@ h2{font-size:clamp(46px,8vw,72px);margin-bottom:12px}
 .chip:hover{border-color:#555}
 .chip.on{background:var(--palta);border-color:var(--palta);color:#111;font-weight:600}
 .chip[disabled]{opacity:.35;cursor:not-allowed}
+.chip.agotado{opacity:.6;border-style:dashed}
+.chip.agotado s{color:var(--suave)}
+.chip .ag{font-size:11px;font-weight:700;background:#e5533d;color:#fff;border-radius:6px;padding:1px 5px;margin-left:6px}
 .chip .n{font-size:11px;font-weight:700;background:var(--zanahoria);color:#111;border-radius:6px;padding:1px 5px;margin-left:6px}
 .tamanos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .tam{background:var(--gris2);border:1.5px solid var(--linea);border-radius:16px;padding:14px;text-align:left;color:var(--blanco);font-family:inherit;cursor:pointer}
@@ -226,27 +229,22 @@ footer .cc{font-size:12px}
 
 <a href="#arma" class="btn verde flotante" id="flotante">Arma tu bowl →</a>
 
+<script src="carta.js"></script>
 <script>
 const WA='56936836171';
 const fmt=n=>'$'+n.toLocaleString('es-CL');
 const TAMANOS=[{id:'M',nombre:'Bowl M',detalle:'750 cc',precio:4000},{id:'L',nombre:'Bowl L',detalle:'1000 cc',precio:4500}];
-const PASOS=[
- {id:'base',titulo:'Base',nota:'Escoge una',max:1,min:1,ops:['Arroz clásico','Arroz al cilantro','Lechuga','Repollo']},
- {id:'proteina',titulo:'Proteína',nota:'Escoge una · proteína extra +$1.000',max:2,min:1,ops:['Pollo','Camarón','Poroto negro','Proteína de soya'],extraDesde:2,extraPrecio:1000},
- {id:'verduras',titulo:'Verduras',nota:'Máximo tres',max:3,min:0,ops:['Porotos verdes','Lechuga','Arvejas','Repollo morado','Zanahoria','Choclo'],nuevo:['Porotos verdes']},
- {id:'salsas',titulo:'Salsas',nota:'Máximo tres',max:3,min:0,ops:['Cilantro','Ajo','Queso crema','Cúrcuma','Merkén']},
- {id:'toppings',titulo:'Toppings',nota:'Máximo dos',max:2,min:0,ops:['Sésamo','Chía','Merkén','Limón','Soya']},
- {id:'extras',titulo:'Extras',nota:'+$800 c/u',max:99,min:0,ops:['Champiñón','Palmito','Aceitunas en rodajas','Tomate cherry','Palta','Choclo baby','Kanikama'],precio:800}
-];
 const sel={tam:'M'};PASOS.forEach(p=>sel[p.id]=[]);
 let cant=1;
+let agotados={};
+const estaAgotado=(paso,op)=>agotados[claveDe(paso,op)]===true;
 
 const cont=document.getElementById('pasos');
 let html=`<div class="paso"><header><h3><em>0</em>Tamaño</h3><small>Elige uno</small></header><div class="tamanos">`+
  TAMANOS.map(t=>`<button type="button" class="tam" data-tam="${t.id}"><b>${t.nombre}</b><span>${t.detalle} · ${fmt(t.precio)}</span></button>`).join('')+`</div></div>`;
 PASOS.forEach((p,i)=>{
  html+=`<div class="paso" data-paso="${p.id}"><header><h3><em>${i+1}</em>${p.titulo}</h3><small>${p.nota}</small></header><div class="chips">`+
- p.ops.map(o=>`<button type="button" class="chip" data-op="${o}">${o}${(p.nuevo||[]).includes(o)?'<span class="n">NUEVO</span>':''}</button>`).join('')+
+ p.ops.map(o=>`<button type="button" class="chip" data-op="${o}"></button>`).join('')+
  `</div>${p.id==='proteina'?'<div class="aviso-extra" id="avisoProt"></div>':''}</div>`;
 });
 cont.innerHTML=html;
@@ -274,7 +272,10 @@ function pintar(){
   const arr=sel[p.id];
   document.querySelectorAll(`[data-paso="${p.id}"] .chip`).forEach(b=>{
    const on=arr.includes(b.dataset.op);b.classList.toggle('on',on);
-   b.disabled=!on&&p.max>1&&arr.length>=p.max;
+   const op=b.dataset.op,ag=estaAgotado(p.id,op);
+   b.classList.toggle('agotado',ag);
+   b.innerHTML=ag?`<s>${op}</s><span class="ag">AGOTADO</span>`:op+((p.nuevo||[]).includes(op)?'<span class="n">NUEVO</span>':'');
+   b.disabled=ag||(!on&&p.max>1&&arr.length>=p.max);
   });
  });
  document.getElementById('avisoProt').textContent=sel.proteina.length>1?`Segunda proteína: ${sel.proteina[1]} (+$1.000)`:'¿Con hambre? Elige una segunda proteína por +$1.000.';
@@ -357,7 +358,25 @@ document.getElementById('cinta').innerHTML=linea+linea;
 const flot=document.getElementById('flotante');
 new IntersectionObserver(es=>es.forEach(e=>flot.classList.toggle('oculto',e.isIntersecting)),{threshold:.05}).observe(document.getElementById('arma'));
 
+// ingredientes agotados: los marca el local en /admin
+async function cargarAgotados(){
+ if(!FIREBASE.databaseURL)return;
+ try{
+  const r=await fetch(urlAgotados(),{cache:'no-store'});
+  if(!r.ok)return;
+  const nuevo=await r.json()||{};
+  if(JSON.stringify(nuevo)===JSON.stringify(agotados))return;
+  agotados=nuevo;
+  const sacados=[];
+  PASOS.forEach(p=>{sel[p.id]=sel[p.id].filter(o=>!estaAgotado(p.id,o)||!sacados.push(o))});
+  pintar();
+  if(sacados.length)document.getElementById('falta').textContent='Se acaba de agotar: '+sacados.join(', ')+'. Lo sacamos de tu bowl.';
+ }catch(e){/* sin conexión: se muestra la carta completa */}
+}
 pintar();
+cargarAgotados();
+setInterval(()=>{if(!document.hidden)cargarAgotados()},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)cargarAgotados()});
 </script>
 </body>
 </html>

@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Panel · Badana</title>
+<link rel="icon" href="../logo.png">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--negro:#0b0b0b;--gris:#161616;--gris2:#222;--linea:#2e2e2e;--blanco:#f5f3ee;--suave:#a9a69f;--palta:#9bc53d;--rojo:#e5533d}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none!important}
+body{font-family:Outfit,system-ui,sans-serif;background:var(--negro);color:var(--blanco);line-height:1.5}
+h1,h2{font-family:'Bebas Neue',Impact,sans-serif;font-weight:400;letter-spacing:.02em;line-height:1}
+main{max-width:560px;margin:auto;padding:0 16px 60px}
+.barra{display:flex;align-items:center;gap:12px;padding:16px 0}
+.barra img{width:44px;height:44px}
+.barra h1{font-size:30px;flex:1}
+.salir{background:none;border:1px solid var(--linea);color:var(--suave);border-radius:999px;padding:10px 16px;font:inherit;font-size:14px;cursor:pointer}
+form{background:var(--gris);border:1px solid var(--linea);border-radius:20px;padding:22px;margin-top:20px}
+label{display:block;font-weight:600;font-size:14px;margin-bottom:6px}
+form input{width:100%;padding:13px;border-radius:12px;border:1px solid var(--linea);background:var(--gris2);color:var(--blanco);font:inherit;font-size:16px}
+form button{width:100%;margin-top:14px;padding:14px;border:0;border-radius:999px;background:var(--palta);color:#111;font:inherit;font-weight:700;cursor:pointer}
+form button:disabled{opacity:.5}
+.msg{color:#ff8f7d;font-size:14px;margin-top:10px}
+.ayuda{color:var(--suave);font-size:15px;margin-bottom:16px}
+.grupo{background:var(--gris);border:1px solid var(--linea);border-radius:20px;padding:18px 18px 6px;margin-bottom:14px}
+.grupo h2{font-size:28px;margin-bottom:6px}
+.fila{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:56px;padding:8px 0;border:0;border-top:1px solid var(--linea);background:none;color:inherit;font:inherit;font-size:17px;text-align:left;cursor:pointer}
+.fila small{display:block;color:var(--suave);font-size:13px}
+.fila b{flex-shrink:0;font-size:13px;font-weight:700;border-radius:999px;padding:8px 14px;min-width:108px;text-align:center;background:#9bc53d26;color:var(--palta)}
+.fila[aria-pressed=true] b{background:var(--rojo);color:#fff}
+.fila:disabled{opacity:.5}
+#aviso{position:sticky;top:0;z-index:5;background:var(--rojo);color:#fff;padding:12px 16px;border-radius:0 0 12px 12px;font-size:15px}
+</style>
+</head>
+<body>
+<main>
+  <div id="aviso" role="alert" hidden></div>
+  <div class="barra"><img src="../logo.png" alt=""><h1>Panel Badana</h1><button class="salir" id="salir" type="button" hidden>Salir</button></div>
+
+  <form id="entrar" hidden>
+    <input type="text" name="username" autocomplete="username" id="usuario" readonly hidden>
+    <label for="clave">Contraseña</label>
+    <input id="clave" type="password" autocomplete="current-password" required>
+    <button type="submit">Entrar</button>
+    <p class="msg" id="msg" role="alert"></p>
+  </form>
+
+  <div id="panel" hidden>
+    <p class="ayuda" id="ayuda"></p>
+    <div id="grupos"></div>
+  </div>
+</main>
+<script src="../carta.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const GUARDADO='badana_admin';
+let sesion=null,agotados={};
+
+const leer=()=>{try{return localStorage.getItem(GUARDADO)}catch(e){return null}};
+const guardar=v=>{try{v?localStorage.setItem(GUARDADO,v):localStorage.removeItem(GUARDADO)}catch(e){}};
+function aviso(t){$('aviso').textContent=t||'';$('aviso').hidden=!t}
+
+async function login(clave){
+ const r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+FIREBASE.apiKey,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:ADMIN_EMAIL,password:clave,returnSecureToken:true})});
+ const d=await r.json();
+ if(!r.ok){
+  const c=(d.error&&d.error.message)||'';
+  throw new Error(/INVALID|NOT_FOUND/.test(c)&&!/API_KEY/i.test(c)?'Contraseña incorrecta.':/TOO_MANY/.test(c)?'Demasiados intentos. Espera unos minutos.':'No se pudo entrar. Intenta de nuevo.');
+ }
+ sesion={token:d.idToken,refresco:d.refreshToken,vence:Date.now()+d.expiresIn*1000};guardar(sesion.refresco);
+}
+// La sesión dura 1 hora y se renueva sola; devuelve null si hay que volver a entrar
+async function token(){
+ if(sesion&&sesion.token&&Date.now()<sesion.vence-60000)return sesion.token;
+ const refresco=sesion?sesion.refresco:leer();
+ if(!refresco)return null;
+ const r=await fetch('https://securetoken.googleapis.com/v1/token?key='+FIREBASE.apiKey,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:refresco})});
+ if(r.status>=500)throw new Error('servidor');
+ if(!r.ok)return null;
+ const d=await r.json();
+ sesion={token:d.id_token,refresco:d.refresh_token,vence:Date.now()+d.expires_in*1000};guardar(sesion.refresco);
+ return sesion.token;
+}
+
+function mostrar(dentro){$('entrar').hidden=dentro;$('panel').hidden=!dentro;$('salir').hidden=!dentro;if(!dentro)$('clave').focus()}
+function salir(texto){sesion=null;guardar(null);$('clave').value='';$('msg').textContent=texto||'';aviso('');mostrar(false)}
+
+function armar(){
+ $('grupos').innerHTML=PASOS.map(p=>`<div class="grupo"><h2>${p.titulo}</h2>`+p.ops.map(o=>{
+  const otros=PASOS.filter(x=>x!==p&&x.ops.includes(o)).map(x=>x.titulo);
+  return `<button type="button" class="fila" data-clave="${claveDe(p.id,o)}" data-op="${o}"><span>${o}${otros.length?`<small>También está en ${otros.join(' y ')}</small>`:''}</span><b></b></button>`;
+ }).join('')+'</div>').join('');
+}
+function pintar(){
+ let n=0;
+ document.querySelectorAll('.fila').forEach(f=>{
+  const ag=agotados[f.dataset.clave]===true;if(ag)n++;
+  f.setAttribute('aria-pressed',ag);f.querySelector('b').textContent=ag?'Agotado':'Disponible';
+ });
+ $('ayuda').textContent='Toca un ingrediente para cambiarlo. '+(n?n+(n===1?' agotado':' agotados')+' ahora.':'Todo disponible.');
+}
+async function cargar(){
+ const r=await fetch(urlAgotados(),{cache:'no-store'});
+ if(!r.ok)throw new Error('lectura');
+ agotados=await r.json()||{};pintar();
+}
+async function abrir(){
+ try{await cargar();aviso('');mostrar(true)}
+ catch(e){mostrar(true);$('grupos').querySelectorAll('.fila').forEach(f=>f.disabled=true);aviso('No se pudo cargar la lista. Revisa tu internet y recarga la página.')}
+}
+
+$('grupos').addEventListener('click',async e=>{
+ const f=e.target.closest('.fila');if(!f||f.disabled)return;
+ const clave=f.dataset.clave,agotar=agotados[clave]!==true;
+ f.disabled=true;aviso('');
+ try{
+  const t=await token();
+  if(!t){salir('Tu sesión se cerró. Entra de nuevo.');return}
+  const r=await fetch(urlAgotados(clave)+'?auth='+encodeURIComponent(t),agotar?{method:'PUT',body:'true'}:{method:'DELETE'});
+  if(r.status===401){salir('Tu sesión se cerró. Entra de nuevo.');return}
+  if(!r.ok)throw new Error('escritura');
+  if(agotar)agotados[clave]=true;else delete agotados[clave];
+ }catch(err){aviso(`No se guardó el cambio de ${f.dataset.op}. Revisa tu internet e intenta de nuevo.`)}
+ finally{f.disabled=false;pintar()}
+});
+$('entrar').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const b=e.target.querySelector('button');b.disabled=true;$('msg').textContent='';
+ try{await login($('clave').value);$('clave').value='';await abrir()}
+ catch(err){$('msg').textContent=err instanceof TypeError?'Sin conexión. Revisa tu internet.':err.message}
+ finally{b.disabled=false}
+});
+$('salir').onclick=()=>salir();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!$('panel').hidden)cargar().catch(()=>{})});
+
+$('usuario').value=ADMIN_EMAIL;
+armar();
+(async()=>{
+ if(!FIREBASE.apiKey||!FIREBASE.databaseURL){aviso('El panel todavía no está conectado a la base de datos.');return}
+ try{(await token())?await abrir():mostrar(false)}
+ catch(e){aviso('Sin conexión. Revisa tu internet y recarga la página.')}
+})();
+</script>
+</body>
+</html>
